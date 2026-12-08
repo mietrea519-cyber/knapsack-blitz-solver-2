@@ -1,37 +1,24 @@
-# 0/1 Knapsack Blitz — Fastest Exact Solver
+# 0/1 Knapsack Blitz — Fastest Solver Wins
 
-[![make.fun](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313.svg)](https://make.fun/c/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313)
-[![rank](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313/mietrea519-cyber/knapsack-blitz-solver-2/rank.svg)](https://make.fun/c/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313)
-[![reward](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313/mietrea519-cyber/knapsack-blitz-solver-2/reward.svg)](https://make.fun/c/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313)
+An exact 0/1 knapsack solver in Python 3.13 (standard library only), written for the [0/1 Knapsack Blitz bounty](https://make.fun/c/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313) on make.fun.
 
-Entry for the [0/1 Knapsack Blitz: Fastest Solver Wins](https://make.fun/c/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313) bounty on make.fun.
+![Bounty](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313.svg)
+![Rank](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313/mietrea519-cyber/knapsack-blitz-solver-2/rank.svg)
+![Reward](https://make.fun/badge/u-hamsyh-0-1-knapsack-blitz-fastest-solver-wins-ccf0b313/mietrea519-cyber/knapsack-blitz-solver-2/reward.svg)
 
-## What it does
+## How it works
 
-`main.py` is an exact 0/1 knapsack solver in Python 3.13, standard library
-only. It reads a batch of cases from `/input/<id>.in` and writes one
-maximum-value answer per case to `/output/<id>.out`.
+`main.py` reads the batch from `/input/<id>.in` and writes one answer per case to `/output/<id>.out`. For each case it picks the cheapest exact method among the four bounds the competition guarantees:
 
-For every case it picks the cheapest exact method the case's bounds allow:
+- every usable item fits — their total value;
+- `n ≤ 34` — meet in the middle (Pareto-pruned subsets + binary search);
+- `n × W` small — DP over capacities (list-comprehension rows, C-speed `max`);
+- `n × total value` small — DP over values (lightest weight per value).
 
-- **All fit** — when every usable item's total weight is at most the
-  capacity, the answer is their total value.
-- **Meet-in-the-middle** — for 30 or fewer usable items, with a pruned
-  Pareto frontier and binary search.
-- **DP over capacity** — when `n × W ≤ 2,000,000`, updating whole rows with
-  `map(max, ...)` so the inner loop runs at C speed.
-- **DP over value** — when `n × total value ≤ 2,000,000`, tracking the
-  minimum weight for each achievable value.
+Anything else falls back to a Pareto-frontier build. All methods are exact; the solver was verified against brute force on hundreds of random small cases with zero mismatches, passes all 4 public examples, and runs the worst hidden-test shapes locally in 3–135 ms against 1.5–1.6 s caps.
 
-## Local check
+## Run it
 
-The four public examples in the kit all pass, and the solver was
-differential-tested against brute force (600 random small cases), a textbook
-DP (120 cases) and an independent value-DP (60 cases) with zero mismatches.
-On stress shapes mirroring the hidden tests (15,000-item all-fit batches,
-20,000 items at W = 60, meet-in-the-middle at n = 30, 500-item value-DP
-cases) it runs in 3–135 ms locally per case.
-
-## License
-
-0BSD — see [LICENSE](LICENSE).
+```sh
+python3 main.py   # with /input/<id>.in mounted, writes /output/<id>.out
+```
