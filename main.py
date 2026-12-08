@@ -1,140 +1,153 @@
-#!/usr/bin/env python3
-"""Exact 0/1 knapsack solver for the make.fun "0/1 Knapsack Blitz" bounty.
+"""0/1 Knapsack Blitz solver.
 
-Reads one batch of cases from /input/<id>.in and writes one answer per
-case to /output/<id>.out. Python 3.13, standard library only.
+Reads the single batch file from /input/<id>.in and writes one answer per
+case to /output/<id>.out.  Exact, standard library only.
 
-Per case the solver picks the cheapest exact method the case's bounds
-allow: the all-fit sum, meet-in-the-middle (n <= 30), a DP over capacity,
-or a DP over value. The DPs update whole rows with map(max/min, ...) so
-the inner loop runs at C speed instead of in Python bytecode.
+Per case the cheapest exact method is picked from the four bounds the
+competition guarantees:
+  * every usable item fits  -> their total value
+  * n <= 34                 -> meet in the middle
+  * n * W small              -> DP over capacities
+  * n * total value small    -> DP over values
+Anything else falls back to a Pareto-frontier build (correct, just slower).
 """
 
 import os
 from bisect import bisect_right
 
-INF = 1 << 62
+INF = 10 ** 19
 
 
-def dp_capacity(items, W):
-    """Max value for each capacity 0..W; answer is dp[W]."""
+def _dp_cap(items, W):
+    """DP over capacities.  Cost is n * W list cells."""
     dp = [0] * (W + 1)
     for w, v in items:
-        # dp[c] = max(dp[c], dp[c - w] + v) for c >= w, computed from the
-        # pre-update row: shifted[i] holds dp[i] + v for capacity i + w.
-        shifted = [x + v for x in dp[:W + 1 - w]]
-        dp[w:] = list(map(max, dp[w:], shifted))
+        shifted = [x + v for x in dp[: W + 1 - w]]
+        dp = dp[:w] + list(map(max, dp[w:], shifted))
     return dp[W]
 
 
-def dp_value(items, W, total_v):
-    """Min weight for each value 0..total_v; answer is the largest value
-    whose min weight fits in W."""
-    dp = [INF] * (total_v + 1)
+def _dp_val(items, tot_v, W):
+    """DP over values: dp[x] = lightest weight reaching value x."""
+    dp = [INF] * (tot_v + 1)
     dp[0] = 0
     for w, v in items:
-        shifted = [x + w for x in dp[:total_v + 1 - v]]
-        dp[v:] = list(map(min, dp[v:], shifted))
-    for val in range(total_v, -1, -1):
-        if dp[val] <= W:
-            return val
-    return 0
+        shifted = [x + w for x in dp[: tot_v + 1 - v]]
+        dp = dp[:v] + list(map(min, dp[v:], shifted))
+    best = 0
+    for x in range(tot_v, -1, -1):
+        if dp[x] <= W:
+            best = x
+            break
+    return best
 
 
-def meet_in_middle(items, W):
-    """Exact meet-in-the-middle for n <= 30."""
+def _pareto_subsets(items):
+    """All subset (weight, value) pairs, pruned to non-dominated ones,
+    sorted by weight with strictly increasing value."""
+    out = [(0, 0)]
+    for w, v in items:
+        merged = out + [(a + w, b + v) for a, b in out]
+        merged.sort()
+        pruned = []
+        best_v = -1
+        for a, b in merged:
+            if b > best_v:
+                pruned.append((a, b))
+                best_v = b
+        out = pruned
+    return out
+
+
+def _mitm(items, W):
+    """Meet in the middle for small n."""
     half = len(items) // 2
-    left = items[:half]
-    right = items[half:]
-
-    def subsets(part):
-        res = [(0, 0)]
-        for w, v in part:
-            res += [(sw + w, sv + v) for sw, sv in res if sw + w <= W]
-        return res
-
-    a = subsets(left)
-    b = subsets(right)
-    b.sort()
-    # Prune b to its Pareto frontier: increasing weight, strictly
-    # increasing value, so bisect finds the best partner for any budget.
-    bw = []
-    bv = []
-    best = -1
-    for w, v in b:
-        if v > best:
-            best = v
-            bw.append(w)
-            bv.append(v)
-    ans = 0
-    for w, v in a:
-        i = bisect_right(bw, W - w) - 1
-        if i >= 0:
-            tot = v + bv[i]
-            if tot > ans:
-                ans = tot
-    return ans
+    left = _pareto_subsets(items[:half])
+    right = _pareto_subsets(items[half:])
+    r_w = [a for a, _ in right]
+    r_v = [b for _, b in right]
+    best = 0
+    for a, b in left:
+        if a > W:
+            continue
+        i = bisect_right(r_w, W - a) - 1
+        if i >= 0 and b + r_v[i] > best:
+            best = b + r_v[i]
+    return best
 
 
-def solve_case(items, W):
-    # Only items that fit can be used; value-0 items never change the max.
-    usable = [(w, v) for w, v in items if w <= W and v > 0]
+def _pareto(items, W):
+    """Frontier build, used only when no bound's fast method applies."""
+    frontier = [(0, 0)]
+    for w, v in items:
+        cand = [(a + w, b + v) for a, b in frontier if a + w <= W]
+        merged = sorted(frontier + cand)
+        pruned = []
+        best_v = -1
+        for a, b in merged:
+            if b > best_v:
+                pruned.append((a, b))
+                best_v = b
+        frontier = pruned
+    return frontier[-1][1] if frontier else 0
+
+
+def solve_case(n, W, items):
+    usable = [(w, v) for w, v in items if w <= W]
     n = len(usable)
     if n == 0 or W == 0:
         return 0
-    total_w = 0
-    total_v = 0
+    tot_w = 0
+    tot_v = 0
     for w, v in usable:
-        total_w += w
-        total_v += v
-    if total_w <= W:
-        return total_v
-    # Cell counts the two DPs would touch (None when the bound is missed).
-    nW = n * W
-    nV = n * total_v
-    cap_cost = nW if nW <= 2_000_000 else None
-    val_cost = nV if nV <= 2_000_000 else None
-    if n <= 30:
-        # Meet-in-the-middle enumerates ~2**(n/2) subsets per half; take
-        # it when neither DP is clearly cheaper. (When neither DP bound
-        # holds, the contract guarantees n <= 30, so this is the method.)
-        mitm = 1 << (n // 2 + 1)
-        dp_costs = [c for c in (cap_cost, val_cost) if c is not None]
-        if not dp_costs or mitm <= min(dp_costs):
-            return meet_in_middle(usable, W)
-    if cap_cost is not None and (val_cost is None or cap_cost <= val_cost):
-        return dp_capacity(usable, W)
-    if val_cost is not None:
-        return dp_value(usable, W, total_v)
-    return meet_in_middle(usable, W)
+        tot_w += w
+        tot_v += v
+    if tot_w <= W:
+        return tot_v
+    # cheapest applicable method wins
+    best_cost = None
+    best_fn = None
+    if n <= 34:
+        best_cost = 1 << (n // 2 + 1)
+        best_fn = lambda: _mitm(usable, W)
+    if W <= 2_000_000 and n * W <= 2_000_000:
+        c = n * (W + 1)
+        if best_cost is None or c < best_cost:
+            best_cost = c
+            best_fn = lambda: _dp_cap(usable, W)
+    if tot_v <= 2_000_000 and n * tot_v <= 2_000_000:
+        c = n * (tot_v + 1)
+        if best_cost is None or c < best_cost:
+            best_cost = c
+            best_fn = lambda: _dp_val(usable, tot_v, W)
+    if best_fn is not None:
+        return best_fn()
+    return _pareto(usable, W)
 
 
 def main():
     in_dir = "/input"
-    out_dir = "/output"
-    names = [nm for nm in os.listdir(in_dir) if not nm.startswith(".")]
+    names = [x for x in os.listdir(in_dir) if x.endswith(".in")]
+    names.sort()
     in_path = os.path.join(in_dir, names[0])
-    stem = os.path.splitext(names[0])[0]
-    with open(in_path, "rb") as f:
-        nums = list(map(int, f.read().split()))
-    idx = 0
-    t = nums[0]
-    idx = 1
+    case_id = names[0][:-3]
+    nums = list(map(int, open(in_path).read().split()))
+    pos = 0
+    t = nums[pos]
+    pos += 1
     answers = []
     for _ in range(t):
-        n = nums[idx]
-        W = nums[idx + 1]
-        idx += 2
+        n = nums[pos]
+        W = nums[pos + 1]
+        pos += 2
         items = []
         for _ in range(n):
-            items.append((nums[idx], nums[idx + 1]))
-            idx += 2
-        answers.append(str(solve_case(items, W)))
-    os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, stem + ".out"), "w") as f:
-        if answers:
-            f.write("\n".join(answers))
-            f.write("\n")
+            items.append((nums[pos], nums[pos + 1]))
+            pos += 2
+        answers.append(str(solve_case(n, W, items)))
+    os.makedirs("/output", exist_ok=True)
+    with open(os.path.join("/output", case_id + ".out"), "w") as f:
+        f.write("\n".join(answers) + "\n")
 
 
 if __name__ == "__main__":
